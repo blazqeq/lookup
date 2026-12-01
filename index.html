@@ -40,7 +40,7 @@
 
     .container {
       width: 100%;
-      max-width: 640px;
+      max-width: 680px;
       background: var(--card-bg);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
@@ -149,12 +149,20 @@
       display: none;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
       margin-top: 20px;
       margin-bottom: 12px;
-      padding-bottom: 8px;
+      padding-bottom: 10px;
       border-bottom: 1px solid var(--border-color);
       font-size: 0.85rem;
       color: var(--text-muted);
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .copy-all-btn {
@@ -217,8 +225,8 @@
     }
 
     .avatar-wrap img {
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
       border-radius: 8px;
       background: #1e293b;
       display: block;
@@ -259,6 +267,16 @@
       font-size: 1.02rem;
     }
 
+    .uuid-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: monospace;
+      font-size: 0.77rem;
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+
     .badge {
       font-size: 0.72rem;
       font-weight: 600;
@@ -296,15 +314,15 @@
     }
 
     .copy-btn {
-      flex-shrink: 0;
       background: transparent;
       border: 1px solid var(--border-color);
       color: var(--text-muted);
-      padding: 6px 12px;
+      padding: 5px 10px;
       border-radius: 8px;
-      font-size: 0.78rem;
+      font-size: 0.76rem;
       cursor: pointer;
       transition: all 0.2s;
+      white-space: nowrap;
     }
 
     .copy-btn:hover {
@@ -323,7 +341,7 @@
       <input
         type="text"
         id="searchInput"
-        placeholder="F.eks. Hundeklemmen eller 227479824363552768"
+        placeholder="F.eks. Blazqeq eller 274958172635481920"
         autocomplete="off"
         autofocus
       />
@@ -339,7 +357,10 @@
 
     <div class="results-header" id="resultsHeader">
       <span id="countLabel">0 brugere fundet</span>
-      <button class="copy-all-btn" id="copyAllBtn">Kopiér alle navne</button>
+      <div class="header-actions">
+        <button class="copy-all-btn" id="copyAllNamesBtn">Kopiér alle navne</button>
+        <button class="copy-all-btn" id="copyAllUuidsBtn">Kopiér alle UUIDs</button>
+      </div>
     </div>
 
     <ul class="user-list" id="userList"></ul>
@@ -355,14 +376,15 @@
     const resultsHeader = document.getElementById('resultsHeader');
     const countLabel = document.getElementById('countLabel');
     const userList = document.getElementById('userList');
-    const copyAllBtn = document.getElementById('copyAllBtn');
+    const copyAllNamesBtn = document.getElementById('copyAllNamesBtn');
+    const copyAllUuidsBtn = document.getElementById('copyAllUuidsBtn');
 
     let debounceTimer = null;
     let lastFetchedQuery = '';
     let currentUsernames = [];
+    let currentUuids = [];
     let currentDiscordId = '';
 
-    // Finder discordID i et spiller-objekt uanset nøglenavn
     function extractDiscordId(data) {
       if (!data || typeof data !== 'object') return null;
 
@@ -391,7 +413,6 @@
       return null;
     }
 
-    // Formaterer lastSeen (timestamp i ms/sek eller ISO-dato) til dansk "x dage, y timer siden"
     function formatLastSeenDanish(lastSeenValue) {
       if (!lastSeenValue) return 'Ukendt tidspunkt';
 
@@ -443,6 +464,7 @@
       if (typeof item === 'string') {
         return {
           username: item,
+          uuid: null,
           status: 'offline',
           currentServer: null,
           banned: false,
@@ -454,6 +476,7 @@
         if (!username) return null;
         return {
           username,
+          uuid: item.uuid || item.UUID || item.id || null,
           status: (item.status || 'offline').toLowerCase(),
           currentServer: item.currentServer || item.server || null,
           banned: Boolean(item.banned),
@@ -476,7 +499,6 @@
 
       const players = rawList.map(normalizePlayer).filter(Boolean);
 
-      // Sortering: ikke-banned øverst, banned nederst; online før offline
       return players.sort((a, b) => {
         if (a.banned !== b.banned) {
           return a.banned ? 1 : -1;
@@ -495,6 +517,7 @@
       discordBanner.style.display = 'none';
       userList.innerHTML = '';
       currentUsernames = [];
+      currentUuids = [];
       currentDiscordId = '';
     }
 
@@ -531,6 +554,7 @@
       }
 
       currentUsernames = players.map(p => p.username);
+      currentUuids = players.map(p => p.uuid).filter(Boolean);
 
       if (players.length === 0) {
         statusText.textContent = 'Ingen Minecraft-brugere fundet på dette Discord ID.';
@@ -539,6 +563,7 @@
 
       statusText.textContent = '';
       countLabel.textContent = `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet`;
+      copyAllUuidsBtn.style.display = currentUuids.length > 0 ? 'inline-block' : 'none';
       resultsHeader.style.display = 'flex';
 
       players.forEach(player => {
@@ -554,6 +579,10 @@
 
         const bannedBadge = player.banned
           ? `<span class="badge badge-banned">Banned</span>`
+          : '';
+
+        const uuidHtml = player.uuid
+          ? `<div class="uuid-row">${player.uuid}</div>`
           : '';
 
         let metaHtml = '';
@@ -577,10 +606,10 @@
                 ${statusBadge}
                 ${bannedBadge}
               </div>
+              ${uuidHtml}
               <div class="meta-text">${metaHtml}</div>
             </div>
           </div>
-          <button class="copy-btn" data-name="${player.username}">Kopiér</button>
         `;
 
         userList.appendChild(li);
@@ -644,7 +673,6 @@
       clearTimeout(debounceTimer);
       const val = input.value.trim();
 
-      // Søg straks hvis et komplet Discord ID indsættes
       if (/^\d{17,20}$/.test(val)) {
         performSearch(val);
         return;
@@ -670,20 +698,18 @@
       setTimeout(() => { copyDiscordBtn.textContent = 'Kopiér ID'; }, 1200);
     });
 
-    userList.addEventListener('click', (e) => {
-      if (e.target.classList.contains('copy-btn')) {
-        const name = e.target.getAttribute('data-name');
-        navigator.clipboard.writeText(name);
-        e.target.textContent = 'Kopieret!';
-        setTimeout(() => { e.target.textContent = 'Kopiér'; }, 1200);
-      }
+    copyAllNamesBtn.addEventListener('click', () => {
+      if (currentUsernames.length === 0) return;
+      navigator.clipboard.writeText(currentUsernames.join(','));
+      copyAllNamesBtn.textContent = 'Navne kopieret!';
+      setTimeout(() => { copyAllNamesBtn.textContent = 'Kopiér alle navne'; }, 1500);
     });
 
-    copyAllBtn.addEventListener('click', () => {
-      if (currentUsernames.length === 0) return;
-      navigator.clipboard.writeText(currentUsernames.join('\n'));
-      copyAllBtn.textContent = 'Alle kopieret!';
-      setTimeout(() => { copyAllBtn.textContent = 'Kopiér alle navne'; }, 1500);
+    copyAllUuidsBtn.addEventListener('click', () => {
+      if (currentUuids.length === 0) return;
+      navigator.clipboard.writeText(currentUuids.join(','));
+      copyAllUuidsBtn.textContent = 'UUIDs kopieret!';
+      setTimeout(() => { copyAllUuidsBtn.textContent = 'Kopiér alle UUIDs'; }, 1500);
     });
   </script>
 </body>
