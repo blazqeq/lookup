@@ -113,6 +113,89 @@
       to { transform: rotate(360deg); }
     }
 
+    /* Autocomplete / Tabcomplete dropdown */
+    .autocomplete-dropdown {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      background: rgba(13, 17, 27, 0.97);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(0, 240, 255, 0.3);
+      border-radius: 12px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75), 0 0 20px rgba(0, 240, 255, 0.08);
+      z-index: 100;
+      display: none;
+      overflow: hidden;
+      list-style: none;
+    }
+
+    .autocomplete-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      transition: background 0.12s;
+    }
+
+    .autocomplete-item:last-of-type {
+      border-bottom: none;
+    }
+
+    .autocomplete-item:hover,
+    .autocomplete-item.active {
+      background: rgba(0, 240, 255, 0.13);
+    }
+
+    .ac-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .ac-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      background: #1e293b;
+      flex-shrink: 0;
+    }
+
+    .ac-name {
+      font-weight: 600;
+      font-size: 0.94rem;
+      color: var(--text-main);
+    }
+
+    .ac-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .ac-live-server {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #00e5a0;
+    }
+
+    .ac-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #00e5a0;
+      box-shadow: 0 0 8px rgba(0, 229, 160, 0.75);
+      flex-shrink: 0;
+    }
+
     .status {
       margin-top: 14px;
       font-size: 0.88rem;
@@ -369,9 +452,9 @@
 
   <div class="container">
     <h1><span>SuperAwesome</span> Lookup</h1>
-    <p class="subtitle">Skriv et username eller et Discord ID – søgningen starter automatisk.</p>
+    <p class="subtitle">Skriv et username eller et Discord ID – brug <strong>Tab</strong> til at fuldføre spillernavne.</p>
 
-    <div class="search-wrapper">
+    <div class="search-wrapper" id="searchWrapper">
       <input
         type="text"
         id="searchInput"
@@ -380,6 +463,7 @@
         autofocus
       />
       <div class="spinner" id="spinner"></div>
+      <ul class="autocomplete-dropdown" id="autocompleteDropdown"></ul>
     </div>
 
     <div class="status" id="statusText">Afventer username eller Discord ID...</div>
@@ -406,8 +490,10 @@
   </div>
 
   <script>
+    const searchWrapper = document.getElementById('searchWrapper');
     const input = document.getElementById('searchInput');
     const spinner = document.getElementById('spinner');
+    const autocompleteDropdown = document.getElementById('autocompleteDropdown');
     const statusText = document.getElementById('statusText');
     const discordBanner = document.getElementById('discordBanner');
     const discordAvatarImg = document.getElementById('discordAvatarImg');
@@ -422,12 +508,134 @@
     const copyUnbannedUuidsBtn = document.getElementById('copyUnbannedUuidsBtn');
 
     let debounceTimer = null;
+    let autocompleteTimer = null;
+    let autocompleteController = null;
     let lastFetchedQuery = '';
     let currentUsernames = [];
     let currentUuids = [];
     let currentUnbannedUsernames = [];
     let currentUnbannedUuids = [];
     let currentDiscordId = '';
+
+    // Autocomplete state
+    let suggestions = [];
+    let activeSuggestionIndex = -1;
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function hideAutocomplete() {
+      suggestions = [];
+      activeSuggestionIndex = -1;
+      autocompleteDropdown.innerHTML = '';
+      autocompleteDropdown.style.display = 'none';
+    }
+
+    function updateActiveSuggestion() {
+      const items = autocompleteDropdown.querySelectorAll('.autocomplete-item');
+      items.forEach((el, idx) => {
+        el.classList.toggle('active', idx === activeSuggestionIndex);
+      });
+    }
+
+    function selectSuggestion(player) {
+      if (!player || !player.username) return;
+      clearTimeout(debounceTimer);
+      clearTimeout(autocompleteTimer);
+      if (autocompleteController) autocompleteController.abort();
+
+      input.value = player.username;
+      hideAutocomplete();
+      lastFetchedQuery = '';
+      performSearch(player.username);
+    }
+
+    function renderAutocomplete(list) {
+      suggestions = list;
+      activeSuggestionIndex = list.length > 0 ? 0 : -1;
+      autocompleteDropdown.innerHTML = '';
+
+      if (list.length === 0) {
+        autocompleteDropdown.style.display = 'none';
+        return;
+      }
+
+      list.forEach((player, idx) => {
+        const li = document.createElement('li');
+        li.className = `autocomplete-item${idx === 0 ? ' active' : ''}`;
+
+        const isOnline = (player.status || '').toLowerCase() === 'online';
+        const avatarUrl = `https://mc-heads.net/avatar/${encodeURIComponent(player.username)}/32`;
+        const serverLabel = player.currentServer || 'online';
+        const rightHtml = isOnline
+          ? `<span class="ac-live-server"><span class="ac-live-dot"></span>${escapeHtml(serverLabel)}</span>`
+          : '';
+
+        li.innerHTML = `
+          <div class="ac-left">
+            <img class="ac-avatar" src="${avatarUrl}" alt="${escapeHtml(player.username)}" loading="lazy" />
+            <span class="ac-name">${escapeHtml(player.username)}</span>
+          </div>
+          <div class="ac-right">
+            ${rightHtml}
+          </div>
+        `;
+
+        li.addEventListener('mouseenter', () => {
+          activeSuggestionIndex = idx;
+          updateActiveSuggestion();
+        });
+
+        li.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          selectSuggestion(player);
+        });
+
+        autocompleteDropdown.appendChild(li);
+      });
+
+      autocompleteDropdown.style.display = 'block';
+    }
+
+    async function fetchAutocomplete(query) {
+      const trimmed = query.trim();
+
+      if (!/[a-zA-Z]/.test(trimmed) || !/^[a-zA-Z0-9_]{2,16}$/.test(trimmed)) {
+        hideAutocomplete();
+        return;
+      }
+
+      if (autocompleteController) {
+        autocompleteController.abort();
+      }
+      autocompleteController = new AbortController();
+
+      const endpoints = [
+        `https://api.superawesomemc.dk/players/search?query=${encodeURIComponent(trimmed)}`,
+        `https://api.superawesome.dk/players/search?query=${encodeURIComponent(trimmed)}`
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const res = await fetch(url, { signal: autocompleteController.signal });
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            renderAutocomplete(data.slice(0, 8));
+            return;
+          }
+        } catch (err) {
+          if (err.name === 'AbortError') return;
+        }
+      }
+
+      hideAutocomplete();
+    }
 
     function getDefaultDiscordAvatar(discordId) {
       const idx = discordId ? Number(BigInt(discordId) >> 22n) % 6 : 0;
@@ -497,9 +705,7 @@
             };
           }
         }
-      } catch (_) {
-        // Falder videre til næste endpoint
-      }
+      } catch (_) {}
 
       try {
         const res = await fetch(`https://japi.rest/discord/v1/user/${encodeURIComponent(discordId)}`);
@@ -518,9 +724,7 @@
             avatarUrl
           };
         }
-      } catch (_) {
-        // Bruger fallback
-      }
+      } catch (_) {}
 
       return fallback;
     }
@@ -675,10 +879,10 @@
       };
 
       const safeName = discordProfile.username
-        ? discordProfile.username.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        ? escapeHtml(discordProfile.username)
         : 'Ukendt Discord-bruger';
 
-      discordIdentityText.innerHTML = `${safeName} <code>(${discordProfile.id})</code>`;
+      discordIdentityText.innerHTML = `${safeName} <code>(${escapeHtml(discordProfile.id)})</code>`;
       discordBanner.style.display = 'flex';
     }
 
@@ -728,27 +932,27 @@
           : '';
 
         const uuidHtml = player.uuid
-          ? `<div class="uuid-row">${player.uuid}</div>`
+          ? `<div class="uuid-row">${escapeHtml(player.uuid)}</div>`
           : '';
 
         let metaHtml = '';
         if (isOnline) {
           metaHtml = player.currentServer
-            ? `Spiller på <strong>${player.currentServer}</strong>`
+            ? `Spiller på <strong>${escapeHtml(player.currentServer)}</strong>`
             : `Online på serveren`;
         } else {
-          metaHtml = `Sidst set: <strong>${formatLastSeenDanish(player.lastSeen)}</strong>`;
+          metaHtml = `Sidst set: <strong>${escapeHtml(formatLastSeenDanish(player.lastSeen))}</strong>`;
         }
 
         li.innerHTML = `
           <div class="user-info">
             <div class="avatar-wrap">
-              <img src="${avatarUrl}" alt="${player.username}" loading="lazy" />
+              <img src="${avatarUrl}" alt="${escapeHtml(player.username)}" loading="lazy" />
               <span class="status-dot ${isOnline ? 'online' : ''}"></span>
             </div>
             <div class="user-details">
               <div class="name-row">
-                <span class="username">${player.username}</span>
+                <span class="username">${escapeHtml(player.username)}</span>
                 ${statusBadge}
                 ${bannedBadge}
               </div>
@@ -809,6 +1013,7 @@
           fetchDiscordProfile(targetDiscordId)
         ]);
 
+        hideAutocomplete();
         renderPlayers(players, discordProfile);
       } catch (err) {
         lastFetchedQuery = '';
@@ -828,23 +1033,77 @@
 
     input.addEventListener('input', () => {
       clearTimeout(debounceTimer);
+      clearTimeout(autocompleteTimer);
       const val = input.value.trim();
 
       if (/^\d{17,20}$/.test(val)) {
+        hideAutocomplete();
         performSearch(val);
         return;
       }
 
+      if (/[a-zA-Z]/.test(val) && val.length >= 2) {
+        autocompleteTimer = setTimeout(() => {
+          fetchAutocomplete(val);
+        }, 150);
+      } else {
+        hideAutocomplete();
+      }
+
       debounceTimer = setTimeout(() => {
         performSearch(val);
-      }, 450);
+      }, 500);
     });
 
     input.addEventListener('keydown', (e) => {
+      const dropdownVisible = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
+
+      if (dropdownVisible) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
+          updateActiveSuggestion();
+          return;
+        }
+
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
+          updateActiveSuggestion();
+          return;
+        }
+
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
+          selectSuggestion(chosen);
+          return;
+        }
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideAutocomplete();
+          return;
+        }
+      }
+
       if (e.key === 'Enter') {
         clearTimeout(debounceTimer);
+        clearTimeout(autocompleteTimer);
+        if (dropdownVisible && activeSuggestionIndex >= 0 && suggestions[activeSuggestionIndex]) {
+          e.preventDefault();
+          selectSuggestion(suggestions[activeSuggestionIndex]);
+          return;
+        }
+        hideAutocomplete();
         lastFetchedQuery = '';
         performSearch(input.value);
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!searchWrapper.contains(e.target)) {
+        hideAutocomplete();
       }
     });
 
