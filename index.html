@@ -536,7 +536,6 @@
     }
 
     function isValidPlayerQuery(query) {
-      // Tillader valgfrit førende '.' til Bedrock-konti (f.eks. ".Spiller123")
       return /^\.?[a-zA-Z0-9_]{1,16}$/.test(query) && /[a-zA-Z0-9_]/.test(query);
     }
 
@@ -1092,21 +1091,18 @@
         }
 
         statusText.textContent = `Henter data for ${targetDiscordId}...`;
+
         const [players, discordProfile] = await Promise.all([
           fetchPlayersByDiscordId(targetDiscordId, signal),
           fetchDiscordProfile(targetDiscordId, signal)
         ]);
 
         if (currentToken !== searchToken) return;
-
-        hideAutocomplete();
         renderPlayers(players, discordProfile);
       } catch (err) {
-        if (err.name === 'AbortError') return;
-        if (currentToken !== searchToken) return;
-        lastFetchedQuery = '';
+        if (err.name === 'AbortError' || currentToken !== searchToken) return;
         statusText.className = 'status error';
-        statusText.textContent = `Kunne ikke hente data: ${err.message}`;
+        statusText.textContent = `Fejl: ${err.message || 'Kunne ikke hente data'}`;
       } finally {
         if (currentToken === searchToken) {
           spinner.style.display = 'none';
@@ -1114,15 +1110,55 @@
       }
     }
 
-    function copyWithFeedback(btn, text, originalLabel) {
-      if (!text) return;
-      navigator.clipboard.writeText(text).then(() => {
-        btn.textContent = 'Kopieret!';
+    async function copyTextWithFeedback(button, textToCopy, separator = ',') {
+      const formatted = Array.isArray(textToCopy)
+        ? textToCopy.join(separator)
+        : String(textToCopy || '');
+
+      if (!formatted) return;
+
+      const originalLabel = button.textContent;
+      try {
+        await navigator.clipboard.writeText(formatted);
+        button.textContent = 'Kopieret!';
         setTimeout(() => {
-          btn.textContent = originalLabel;
+          button.textContent = originalLabel;
         }, 1400);
-      });
+      } catch {
+        const textarea = document.createElement('textarea');
+        textarea.value = formatted;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        button.textContent = 'Kopieret!';
+        setTimeout(() => {
+          button.textContent = originalLabel;
+        }, 1400);
+      }
     }
+
+    copyDiscordBtn.addEventListener('click', () => {
+      copyTextWithFeedback(copyDiscordBtn, currentDiscordId);
+    });
+
+    copyAllNamesBtn.addEventListener('click', () => {
+      copyTextWithFeedback(copyAllNamesBtn, currentUsernames, ',');
+    });
+
+    copyAllUuidsBtn.addEventListener('click', () => {
+      copyTextWithFeedback(copyAllUuidsBtn, currentUuids, ',');
+    });
+
+    copyUnbannedNamesBtn.addEventListener('click', () => {
+      copyTextWithFeedback(copyUnbannedNamesBtn, currentUnbannedUsernames, ',');
+    });
+
+    copyUnbannedUuidsBtn.addEventListener('click', () => {
+      copyTextWithFeedback(copyUnbannedUuidsBtn, currentUnbannedUuids, ',');
+    });
 
     input.addEventListener('input', () => {
       const val = input.value;
@@ -1139,56 +1175,52 @@
     });
 
     input.addEventListener('keydown', (e) => {
-      const isDropdownOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
+      const isOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
 
-      if (e.key === 'Tab') {
-        if (isDropdownOpen) {
-          e.preventDefault();
-          const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
-          selectSuggestion(chosen);
+      if (e.key === 'Tab' && isOpen) {
+        e.preventDefault();
+        const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
+        selectSuggestion(chosen);
+        return;
+      }
+
+      if (!isOpen) {
+        if (e.key === 'Enter') {
+          clearTimeout(debounceTimer);
+          lastFetchedQuery = '';
+          performSearch(input.value);
+        } else if (e.key === 'Escape') {
+          hideAutocomplete();
         }
-      } else if (e.key === 'ArrowDown' && isDropdownOpen) {
+        return;
+      }
+
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
         updateActiveSuggestion();
-      } else if (e.key === 'ArrowUp' && isDropdownOpen) {
+      } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
         updateActiveSuggestion();
-      } else if (e.key === 'Escape') {
-        hideAutocomplete();
       } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
+        selectSuggestion(chosen);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
         hideAutocomplete();
-        clearTimeout(debounceTimer);
-        lastFetchedQuery = '';
-        performSearch(input.value);
       }
+    });
+
+    input.addEventListener('blur', () => {
+      setTimeout(hideAutocomplete, 120);
     });
 
     document.addEventListener('click', (e) => {
       if (!searchWrapper.contains(e.target)) {
         hideAutocomplete();
       }
-    });
-
-    copyDiscordBtn.addEventListener('click', () => {
-      copyWithFeedback(copyDiscordBtn, currentDiscordId, 'Kopiér ID');
-    });
-
-    copyAllNamesBtn.addEventListener('click', () => {
-      copyWithFeedback(copyAllNamesBtn, currentUsernames.join('\n'), 'Kopiér alle navne');
-    });
-
-    copyAllUuidsBtn.addEventListener('click', () => {
-      copyWithFeedback(copyAllUuidsBtn, currentUuids.join('\n'), 'Kopiér alle UUIDs');
-    });
-
-    copyUnbannedNamesBtn.addEventListener('click', () => {
-      copyWithFeedback(copyUnbannedNamesBtn, currentUnbannedUsernames.join('\n'), 'Kopiér unbannede navne');
-    });
-
-    copyUnbannedUuidsBtn.addEventListener('click', () => {
-      copyWithFeedback(copyUnbannedUuidsBtn, currentUnbannedUuids.join('\n'), 'Kopiér unbannede UUIDs');
     });
   </script>
 </body>
