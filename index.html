@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SuperAwesome Discord Lookup</title>
+  <title>SuperAwesome Lookup</title>
   <style>
     :root {
       --bg-color: #090b10;
@@ -124,11 +124,32 @@
       color: var(--banned);
     }
 
+    .discord-banner {
+      display: none;
+      margin-top: 16px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(0, 240, 255, 0.07);
+      border: 1px solid rgba(0, 240, 255, 0.22);
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .discord-banner code {
+      color: var(--accent);
+      font-family: monospace;
+      font-size: 0.86rem;
+    }
+
     .results-header {
       display: none;
       justify-content: space-between;
       align-items: center;
-      margin-top: 24px;
+      margin-top: 20px;
       margin-bottom: 12px;
       padding-bottom: 8px;
       border-bottom: 1px solid var(--border-color);
@@ -295,21 +316,26 @@
 <body>
 
   <div class="container">
-    <h1><span>SuperAwesome</span> Discord Lookup</h1>
-    <p class="subtitle">Indtast eller indsæt et Discord ID – søgningen starter automatisk.</p>
+    <h1><span>SuperAwesome</span> Lookup</h1>
+    <p class="subtitle">Skriv et username eller et Discord ID – søgningen starter automatisk.</p>
 
     <div class="search-wrapper">
       <input
         type="text"
-        id="discordInput"
-        placeholder="F.eks. 274958172635481920"
+        id="searchInput"
+        placeholder="F.eks. Hundeklemmen eller 227479824363552768"
         autocomplete="off"
         autofocus
       />
       <div class="spinner" id="spinner"></div>
     </div>
 
-    <div class="status" id="statusText">Afventer Discord ID...</div>
+    <div class="status" id="statusText">Afventer username eller Discord ID...</div>
+
+    <div class="discord-banner" id="discordBanner">
+      <span>Linket Discord ID: <code id="linkedDiscordId"></code></span>
+      <button class="copy-btn" id="copyDiscordBtn">Kopiér ID</button>
+    </div>
 
     <div class="results-header" id="resultsHeader">
       <span id="countLabel">0 brugere fundet</span>
@@ -320,17 +346,50 @@
   </div>
 
   <script>
-    const input = document.getElementById('discordInput');
+    const input = document.getElementById('searchInput');
     const spinner = document.getElementById('spinner');
     const statusText = document.getElementById('statusText');
+    const discordBanner = document.getElementById('discordBanner');
+    const linkedDiscordIdEl = document.getElementById('linkedDiscordId');
+    const copyDiscordBtn = document.getElementById('copyDiscordBtn');
     const resultsHeader = document.getElementById('resultsHeader');
     const countLabel = document.getElementById('countLabel');
     const userList = document.getElementById('userList');
     const copyAllBtn = document.getElementById('copyAllBtn');
 
     let debounceTimer = null;
-    let lastFetchedId = '';
+    let lastFetchedQuery = '';
     let currentUsernames = [];
+    let currentDiscordId = '';
+
+    // Finder discordID i et spiller-objekt uanset nøglenavn
+    function extractDiscordId(data) {
+      if (!data || typeof data !== 'object') return null;
+
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const found = extractDiscordId(item);
+          if (found) return found;
+        }
+        return null;
+      }
+
+      const candidate =
+        data.discordID ??
+        data.discordId ??
+        data.discord_id ??
+        data.discord?.id ??
+        data.player?.discordID ??
+        data.player?.discordId ??
+        data.player?.discord_id ??
+        null;
+
+      if (candidate && /^\d{17,20}$/.test(String(candidate).trim())) {
+        return String(candidate).trim();
+      }
+
+      return null;
+    }
 
     // Formaterer lastSeen (timestamp i ms/sek eller ISO-dato) til dansk "x dage, y timer siden"
     function formatLastSeenDanish(lastSeenValue) {
@@ -338,7 +397,6 @@
 
       let timestampMs;
       if (typeof lastSeenValue === 'number') {
-        // Håndterer både sekunder (10 cifre) og millisekunder (13 cifre)
         timestampMs = lastSeenValue < 1e12 ? lastSeenValue * 1000 : lastSeenValue;
       } else {
         timestampMs = Date.parse(lastSeenValue);
@@ -366,7 +424,6 @@
           parts.push(`${count} ${count === 1 ? unit.label[0] : unit.label[1]}`);
           remaining %= unit.seconds;
         }
-        // Vis de to største enheder (f.eks. "2 dage og 5 timer siden")
         if (parts.length === 2) break;
       }
 
@@ -419,9 +476,7 @@
 
       const players = rawList.map(normalizePlayer).filter(Boolean);
 
-      // Sortering:
-      // 1. Ikke-banned øverst, banned nederst
-      // 2. Online før offline blandt dem der ikke er banned
+      // Sortering: ikke-banned øverst, banned nederst; online før offline
       return players.sort((a, b) => {
         if (a.banned !== b.banned) {
           return a.banned ? 1 : -1;
@@ -435,94 +490,149 @@
       });
     }
 
-    async function searchDiscordId(discordId) {
-      const cleanId = discordId.trim();
+    function resetResults() {
+      resultsHeader.style.display = 'none';
+      discordBanner.style.display = 'none';
+      userList.innerHTML = '';
+      currentUsernames = [];
+      currentDiscordId = '';
+    }
 
-      if (!/^\d{17,20}$/.test(cleanId)) {
-        resultsHeader.style.display = 'none';
-        userList.innerHTML = '';
-        statusText.className = 'status';
-        statusText.textContent = cleanId.length === 0
-          ? 'Afventer Discord ID...'
-          : 'Et gyldigt Discord ID består af 17–20 cifre.';
+    async function fetchPlayersByDiscordId(discordId) {
+      const response = await fetch(
+        `https://api.superawesome.dk/players/${encodeURIComponent(discordId)}?type=discord`
+      );
+      if (!response.ok) {
+        throw new Error(`API svarede med status ${response.status}`);
+      }
+      const data = await response.json();
+      return extractPlayers(data);
+    }
+
+    async function resolveDiscordIdFromUsername(username) {
+      const response = await fetch(
+        `https://api.superawesome.dk/players/${encodeURIComponent(username)}`
+      );
+      if (!response.ok) {
+        if (response.status === 404) {
+          throw new Error(`Spilleren "${username}" blev ikke fundet`);
+        }
+        throw new Error(`API svarede med status ${response.status}`);
+      }
+      const data = await response.json();
+      return extractDiscordId(data);
+    }
+
+    function renderPlayers(players, discordId) {
+      if (discordId) {
+        currentDiscordId = discordId;
+        linkedDiscordIdEl.textContent = discordId;
+        discordBanner.style.display = 'flex';
+      }
+
+      currentUsernames = players.map(p => p.username);
+
+      if (players.length === 0) {
+        statusText.textContent = 'Ingen Minecraft-brugere fundet på dette Discord ID.';
         return;
       }
 
-      if (cleanId === lastFetchedId) return;
-      lastFetchedId = cleanId;
+      statusText.textContent = '';
+      countLabel.textContent = `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet`;
+      resultsHeader.style.display = 'flex';
+
+      players.forEach(player => {
+        const li = document.createElement('li');
+        li.className = `user-card${player.banned ? ' is-banned' : ''}`;
+
+        const isOnline = player.status === 'online';
+        const avatarUrl = `https://mc-heads.net/avatar/${encodeURIComponent(player.username)}/64`;
+
+        const statusBadge = isOnline
+          ? `<span class="badge badge-online">Online</span>`
+          : `<span class="badge badge-offline">Offline</span>`;
+
+        const bannedBadge = player.banned
+          ? `<span class="badge badge-banned">Banned</span>`
+          : '';
+
+        let metaHtml = '';
+        if (isOnline) {
+          metaHtml = player.currentServer
+            ? `Spiller på <strong>${player.currentServer}</strong>`
+            : `Online på serveren`;
+        } else {
+          metaHtml = `Sidst set: <strong>${formatLastSeenDanish(player.lastSeen)}</strong>`;
+        }
+
+        li.innerHTML = `
+          <div class="user-info">
+            <div class="avatar-wrap">
+              <img src="${avatarUrl}" alt="${player.username}" loading="lazy" />
+              <span class="status-dot ${isOnline ? 'online' : ''}"></span>
+            </div>
+            <div class="user-details">
+              <div class="name-row">
+                <span class="username">${player.username}</span>
+                ${statusBadge}
+                ${bannedBadge}
+              </div>
+              <div class="meta-text">${metaHtml}</div>
+            </div>
+          </div>
+          <button class="copy-btn" data-name="${player.username}">Kopiér</button>
+        `;
+
+        userList.appendChild(li);
+      });
+    }
+
+    async function performSearch(rawQuery) {
+      const query = rawQuery.trim();
+
+      if (!query) {
+        lastFetchedQuery = '';
+        resetResults();
+        statusText.className = 'status';
+        statusText.textContent = 'Afventer username eller Discord ID...';
+        return;
+      }
+
+      const isDiscordId = /^\d{17,20}$/.test(query);
+      const isValidUsername = /^[a-zA-Z0-9_]{2,16}$/.test(query);
+
+      if (!isDiscordId && !isValidUsername) {
+        resetResults();
+        statusText.className = 'status';
+        statusText.textContent = 'Indtast et gyldigt username (2–16 tegn) eller Discord ID (17–20 cifre).';
+        return;
+      }
+
+      if (query === lastFetchedQuery) return;
+      lastFetchedQuery = query;
 
       spinner.style.display = 'block';
       statusText.className = 'status';
-      statusText.textContent = `Søger efter brugere tilknyttet ${cleanId}...`;
-      resultsHeader.style.display = 'none';
-      userList.innerHTML = '';
+      resetResults();
 
       try {
-        const response = await fetch(`https://api.superawesome.dk/players/${encodeURIComponent(cleanId)}?type=discord`);
+        let targetDiscordId = query;
 
-        if (!response.ok) {
-          throw new Error(`API svarede med status ${response.status}`);
-        }
+        if (!isDiscordId) {
+          statusText.textContent = `Finder Discord ID for "${query}"...`;
+          targetDiscordId = await resolveDiscordIdFromUsername(query);
 
-        const data = await response.json();
-        const players = extractPlayers(data);
-        currentUsernames = players.map(p => p.username);
-
-        if (players.length === 0) {
-          statusText.textContent = 'Ingen Minecraft-brugere fundet på dette Discord ID.';
-          return;
-        }
-
-        statusText.textContent = '';
-        countLabel.textContent = `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet`;
-        resultsHeader.style.display = 'flex';
-
-        players.forEach(player => {
-          const li = document.createElement('li');
-          li.className = `user-card${player.banned ? ' is-banned' : ''}`;
-
-          const isOnline = player.status === 'online';
-          const avatarUrl = `https://mc-heads.net/avatar/${encodeURIComponent(player.username)}/64`;
-
-          const statusBadge = isOnline
-            ? `<span class="badge badge-online">Online</span>`
-            : `<span class="badge badge-offline">Offline</span>`;
-
-          const bannedBadge = player.banned
-            ? `<span class="badge badge-banned">Banned</span>`
-            : '';
-
-          let metaHtml = '';
-          if (isOnline) {
-            metaHtml = player.currentServer
-              ? `Spiller på <strong>${player.currentServer}</strong>`
-              : `Online på serveren`;
-          } else {
-            metaHtml = `Sidst set: <strong>${formatLastSeenDanish(player.lastSeen)}</strong>`;
+          if (!targetDiscordId) {
+            statusText.textContent = `"${query}" har ikke et tilknyttet Discord ID.`;
+            return;
           }
+        }
 
-          li.innerHTML = `
-            <div class="user-info">
-              <div class="avatar-wrap">
-                <img src="${avatarUrl}" alt="${player.username}" loading="lazy" />
-                <span class="status-dot ${isOnline ? 'online' : ''}"></span>
-              </div>
-              <div class="user-details">
-                <div class="name-row">
-                  <span class="username">${player.username}</span>
-                  ${statusBadge}
-                  ${bannedBadge}
-                </div>
-                <div class="meta-text">${metaHtml}</div>
-              </div>
-            </div>
-            <button class="copy-btn" data-name="${player.username}">Kopiér</button>
-          `;
-
-          userList.appendChild(li);
-        });
+        statusText.textContent = `Henter alle brugere linket til ${targetDiscordId}...`;
+        const players = await fetchPlayersByDiscordId(targetDiscordId);
+        renderPlayers(players, targetDiscordId);
       } catch (err) {
-        lastFetchedId = '';
+        lastFetchedQuery = '';
         statusText.className = 'status error';
         statusText.textContent = `Kunne ikke hente data: ${err.message}`;
       } finally {
@@ -534,22 +644,30 @@
       clearTimeout(debounceTimer);
       const val = input.value.trim();
 
+      // Søg straks hvis et komplet Discord ID indsættes
       if (/^\d{17,20}$/.test(val)) {
-        searchDiscordId(val);
+        performSearch(val);
         return;
       }
 
       debounceTimer = setTimeout(() => {
-        searchDiscordId(val);
-      }, 400);
+        performSearch(val);
+      }, 450);
     });
 
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         clearTimeout(debounceTimer);
-        lastFetchedId = '';
-        searchDiscordId(input.value);
+        lastFetchedQuery = '';
+        performSearch(input.value);
       }
+    });
+
+    copyDiscordBtn.addEventListener('click', () => {
+      if (!currentDiscordId) return;
+      navigator.clipboard.writeText(currentDiscordId);
+      copyDiscordBtn.textContent = 'Kopieret!';
+      setTimeout(() => { copyDiscordBtn.textContent = 'Kopiér ID'; }, 1200);
     });
 
     userList.addEventListener('click', (e) => {
