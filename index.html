@@ -131,7 +131,7 @@
       border-radius: 10px;
       background: rgba(0, 240, 255, 0.07);
       border: 1px solid rgba(0, 240, 255, 0.22);
-      font-size: 0.84rem;
+      font-size: 0.9rem;
       color: var(--text-muted);
       align-items: center;
       justify-content: space-between;
@@ -139,10 +139,33 @@
       flex-wrap: wrap;
     }
 
-    .discord-banner code {
+    .discord-identity {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .discord-avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #1e293b;
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      flex-shrink: 0;
+    }
+
+    .discord-label {
+      color: var(--text-main);
+      font-weight: 600;
+    }
+
+    .discord-label code {
       color: var(--accent);
       font-family: monospace;
-      font-size: 0.86rem;
+      font-size: 0.88rem;
+      font-weight: 500;
     }
 
     .results-header {
@@ -179,6 +202,17 @@
     .copy-all-btn:hover {
       background: rgba(0, 240, 255, 0.25);
       box-shadow: 0 0 12px var(--accent-glow);
+    }
+
+    .copy-all-btn.unbanned-btn {
+      background: rgba(34, 197, 94, 0.12);
+      color: #4ade80;
+      border-color: rgba(34, 197, 94, 0.32);
+    }
+
+    .copy-all-btn.unbanned-btn:hover {
+      background: rgba(34, 197, 94, 0.24);
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.28);
     }
 
     .user-list {
@@ -351,7 +385,10 @@
     <div class="status" id="statusText">Afventer username eller Discord ID...</div>
 
     <div class="discord-banner" id="discordBanner">
-      <span>Linket Discord ID: <code id="linkedDiscordId"></code></span>
+      <div class="discord-identity">
+        <img id="discordAvatarImg" class="discord-avatar" alt="Discord avatar" />
+        <span id="discordIdentityText" class="discord-label"></span>
+      </div>
       <button class="copy-btn" id="copyDiscordBtn">Kopiér ID</button>
     </div>
 
@@ -360,6 +397,8 @@
       <div class="header-actions">
         <button class="copy-all-btn" id="copyAllNamesBtn">Kopiér alle navne</button>
         <button class="copy-all-btn" id="copyAllUuidsBtn">Kopiér alle UUIDs</button>
+        <button class="copy-all-btn unbanned-btn" id="copyUnbannedNamesBtn">Kopiér unbannede navne</button>
+        <button class="copy-all-btn unbanned-btn" id="copyUnbannedUuidsBtn">Kopiér unbannede UUIDs</button>
       </div>
     </div>
 
@@ -371,46 +410,119 @@
     const spinner = document.getElementById('spinner');
     const statusText = document.getElementById('statusText');
     const discordBanner = document.getElementById('discordBanner');
-    const linkedDiscordIdEl = document.getElementById('linkedDiscordId');
+    const discordAvatarImg = document.getElementById('discordAvatarImg');
+    const discordIdentityText = document.getElementById('discordIdentityText');
     const copyDiscordBtn = document.getElementById('copyDiscordBtn');
     const resultsHeader = document.getElementById('resultsHeader');
     const countLabel = document.getElementById('countLabel');
     const userList = document.getElementById('userList');
     const copyAllNamesBtn = document.getElementById('copyAllNamesBtn');
     const copyAllUuidsBtn = document.getElementById('copyAllUuidsBtn');
+    const copyUnbannedNamesBtn = document.getElementById('copyUnbannedNamesBtn');
+    const copyUnbannedUuidsBtn = document.getElementById('copyUnbannedUuidsBtn');
 
     let debounceTimer = null;
     let lastFetchedQuery = '';
     let currentUsernames = [];
     let currentUuids = [];
+    let currentUnbannedUsernames = [];
+    let currentUnbannedUuids = [];
     let currentDiscordId = '';
 
-    function extractDiscordId(data) {
-      if (!data || typeof data !== 'object') return null;
+    function getDefaultDiscordAvatar(discordId) {
+      const idx = discordId ? Number(BigInt(discordId) >> 22n) % 6 : 0;
+      return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
+    }
 
-      if (Array.isArray(data)) {
-        for (const item of data) {
-          const found = extractDiscordId(item);
-          if (found) return found;
+    function buildDiscordAvatarUrl(discordId, rawAvatar) {
+      if (!rawAvatar) return getDefaultDiscordAvatar(discordId);
+      const val = String(rawAvatar).trim();
+      if (/^https?:\/\//i.test(val)) return val;
+      if (!discordId) return getDefaultDiscordAvatar(null);
+      const ext = val.startsWith('a_') ? 'gif' : 'png';
+      return `https://cdn.discordapp.com/avatars/${encodeURIComponent(discordId)}/${encodeURIComponent(val)}.${ext}?size=64`;
+    }
+
+    function extractDiscordIdFromSuperAwesome(data) {
+      let foundId = null;
+
+      function scan(obj) {
+        if (foundId || !obj || typeof obj !== 'object') return;
+        if (Array.isArray(obj)) {
+          obj.forEach(scan);
+          return;
         }
-        return null;
+        const candidate =
+          obj.discordID ??
+          obj.discordId ??
+          obj.discord_id ??
+          obj.discord?.id ??
+          null;
+
+        if (candidate && /^\d{17,20}$/.test(String(candidate).trim())) {
+          foundId = String(candidate).trim();
+        }
       }
 
-      const candidate =
-        data.discordID ??
-        data.discordId ??
-        data.discord_id ??
-        data.discord?.id ??
-        data.player?.discordID ??
-        data.player?.discordId ??
-        data.player?.discord_id ??
-        null;
+      scan(data);
+      return foundId;
+    }
 
-      if (candidate && /^\d{17,20}$/.test(String(candidate).trim())) {
-        return String(candidate).trim();
+    async function fetchDiscordProfile(discordId) {
+      const fallback = {
+        id: discordId,
+        username: null,
+        avatarUrl: getDefaultDiscordAvatar(discordId)
+      };
+
+      try {
+        const res = await fetch(`https://discordlookup.mesalytic.moe/v1/user/${encodeURIComponent(discordId)}`);
+        if (res.ok) {
+          const d = await res.json();
+          const username =
+            d.global_name ||
+            d.username ||
+            d.tag ||
+            null;
+          const avatarHash = d.avatar?.id || d.avatar || null;
+          const avatarUrl =
+            d.avatar?.link ||
+            (avatarHash ? buildDiscordAvatarUrl(discordId, avatarHash) : getDefaultDiscordAvatar(discordId));
+
+          if (username || avatarHash) {
+            return {
+              id: discordId,
+              username,
+              avatarUrl
+            };
+          }
+        }
+      } catch (_) {
+        // Falder videre til næste endpoint
       }
 
-      return null;
+      try {
+        const res = await fetch(`https://japi.rest/discord/v1/user/${encodeURIComponent(discordId)}`);
+        if (res.ok) {
+          const d = await res.json();
+          const u = d.data || d;
+          const username = u.global_name || u.username || null;
+          const avatarUrl =
+            u.avatarURL ||
+            u.avatar_url ||
+            (u.avatar ? buildDiscordAvatarUrl(discordId, u.avatar) : getDefaultDiscordAvatar(discordId));
+
+          return {
+            id: discordId,
+            username,
+            avatarUrl
+          };
+        }
+      } catch (_) {
+        // Bruger fallback
+      }
+
+      return fallback;
     }
 
     function formatLastSeenDanish(lastSeenValue) {
@@ -515,10 +627,16 @@
     function resetResults() {
       resultsHeader.style.display = 'none';
       discordBanner.style.display = 'none';
+      discordAvatarImg.removeAttribute('src');
+      discordIdentityText.innerHTML = '';
       userList.innerHTML = '';
       currentUsernames = [];
       currentUuids = [];
+      currentUnbannedUsernames = [];
+      currentUnbannedUuids = [];
       currentDiscordId = '';
+      copyUnbannedNamesBtn.style.display = 'none';
+      copyUnbannedUuidsBtn.style.display = 'none';
     }
 
     async function fetchPlayersByDiscordId(discordId) {
@@ -543,18 +661,38 @@
         throw new Error(`API svarede med status ${response.status}`);
       }
       const data = await response.json();
-      return extractDiscordId(data);
+      return extractDiscordIdFromSuperAwesome(data);
     }
 
-    function renderPlayers(players, discordId) {
-      if (discordId) {
-        currentDiscordId = discordId;
-        linkedDiscordIdEl.textContent = discordId;
-        discordBanner.style.display = 'flex';
-      }
+    function renderDiscordBanner(discordProfile) {
+      if (!discordProfile || !discordProfile.id) return;
+      currentDiscordId = discordProfile.id;
+
+      discordAvatarImg.src = discordProfile.avatarUrl || getDefaultDiscordAvatar(discordProfile.id);
+      discordAvatarImg.onerror = () => {
+        discordAvatarImg.onerror = null;
+        discordAvatarImg.src = getDefaultDiscordAvatar(discordProfile.id);
+      };
+
+      const safeName = discordProfile.username
+        ? discordProfile.username.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        : 'Ukendt Discord-bruger';
+
+      discordIdentityText.innerHTML = `${safeName} <code>(${discordProfile.id})</code>`;
+      discordBanner.style.display = 'flex';
+    }
+
+    function renderPlayers(players, discordProfile) {
+      renderDiscordBanner(discordProfile);
+
+      const bannedCount = players.filter(p => p.banned).length;
+      const hasAnyBanned = bannedCount > 0;
+      const unbannedPlayers = players.filter(p => !p.banned);
 
       currentUsernames = players.map(p => p.username);
       currentUuids = players.map(p => p.uuid).filter(Boolean);
+      currentUnbannedUsernames = unbannedPlayers.map(p => p.username);
+      currentUnbannedUuids = unbannedPlayers.map(p => p.uuid).filter(Boolean);
 
       if (players.length === 0) {
         statusText.textContent = 'Ingen Minecraft-brugere fundet på dette Discord ID.';
@@ -562,8 +700,16 @@
       }
 
       statusText.textContent = '';
-      countLabel.textContent = `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet`;
+      countLabel.textContent = hasAnyBanned
+        ? `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet (${bannedCount} banned)`
+        : `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet`;
+
       copyAllUuidsBtn.style.display = currentUuids.length > 0 ? 'inline-block' : 'none';
+      copyUnbannedNamesBtn.style.display =
+        hasAnyBanned && currentUnbannedUsernames.length > 0 ? 'inline-block' : 'none';
+      copyUnbannedUuidsBtn.style.display =
+        hasAnyBanned && currentUnbannedUuids.length > 0 ? 'inline-block' : 'none';
+
       resultsHeader.style.display = 'flex';
 
       players.forEach(player => {
@@ -657,9 +803,13 @@
           }
         }
 
-        statusText.textContent = `Henter alle brugere linket til ${targetDiscordId}...`;
-        const players = await fetchPlayersByDiscordId(targetDiscordId);
-        renderPlayers(players, targetDiscordId);
+        statusText.textContent = `Henter data for ${targetDiscordId}...`;
+        const [players, discordProfile] = await Promise.all([
+          fetchPlayersByDiscordId(targetDiscordId),
+          fetchDiscordProfile(targetDiscordId)
+        ]);
+
+        renderPlayers(players, discordProfile);
       } catch (err) {
         lastFetchedQuery = '';
         statusText.className = 'status error';
@@ -667,6 +817,13 @@
       } finally {
         spinner.style.display = 'none';
       }
+    }
+
+    function flashButtonText(btn, copiedText, originalText) {
+      btn.textContent = copiedText;
+      setTimeout(() => {
+        btn.textContent = originalText;
+      }, 1500);
     }
 
     input.addEventListener('input', () => {
@@ -694,22 +851,31 @@
     copyDiscordBtn.addEventListener('click', () => {
       if (!currentDiscordId) return;
       navigator.clipboard.writeText(currentDiscordId);
-      copyDiscordBtn.textContent = 'Kopieret!';
-      setTimeout(() => { copyDiscordBtn.textContent = 'Kopiér ID'; }, 1200);
+      flashButtonText(copyDiscordBtn, 'Kopieret!', 'Kopiér ID');
     });
 
     copyAllNamesBtn.addEventListener('click', () => {
       if (currentUsernames.length === 0) return;
       navigator.clipboard.writeText(currentUsernames.join(','));
-      copyAllNamesBtn.textContent = 'Navne kopieret!';
-      setTimeout(() => { copyAllNamesBtn.textContent = 'Kopiér alle navne'; }, 1500);
+      flashButtonText(copyAllNamesBtn, 'Alle navne kopieret!', 'Kopiér alle navne');
     });
 
     copyAllUuidsBtn.addEventListener('click', () => {
       if (currentUuids.length === 0) return;
       navigator.clipboard.writeText(currentUuids.join(','));
-      copyAllUuidsBtn.textContent = 'UUIDs kopieret!';
-      setTimeout(() => { copyAllUuidsBtn.textContent = 'Kopiér alle UUIDs'; }, 1500);
+      flashButtonText(copyAllUuidsBtn, 'Alle UUIDs kopieret!', 'Kopiér alle UUIDs');
+    });
+
+    copyUnbannedNamesBtn.addEventListener('click', () => {
+      if (currentUnbannedUsernames.length === 0) return;
+      navigator.clipboard.writeText(currentUnbannedUsernames.join(','));
+      flashButtonText(copyUnbannedNamesBtn, 'Unbannede navne kopieret!', 'Kopiér unbannede navne');
+    });
+
+    copyUnbannedUuidsBtn.addEventListener('click', () => {
+      if (currentUnbannedUuids.length === 0) return;
+      navigator.clipboard.writeText(currentUnbannedUuids.join(','));
+      flashButtonText(copyUnbannedUuidsBtn, 'Unbannede UUIDs kopieret!', 'Kopiér unbannede UUIDs');
     });
   </script>
 </body>
