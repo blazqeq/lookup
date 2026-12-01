@@ -452,13 +452,13 @@
 
   <div class="container">
     <h1><span>SuperAwesome</span> Lookup</h1>
-    <p class="subtitle">Skriv et username eller et Discord ID – brug <strong>Tab</strong> til at fuldføre spillernavne.</p>
+    <p class="subtitle">Skriv et Java- eller Bedrock-username (f.eks. <code>.Navn</code>) eller et Discord ID – brug <strong>Tab</strong> til at fuldføre spillernavne.</p>
 
     <div class="search-wrapper" id="searchWrapper">
       <input
         type="text"
         id="searchInput"
-        placeholder="F.eks. Hundeklemmen eller 227479824363552768"
+        placeholder="F.eks. Hundeklemmen, .BedrockNavn eller 227479824363552768"
         autocomplete="off"
         autofocus
       />
@@ -531,6 +531,15 @@
         .replace(/"/g, '&quot;');
     }
 
+    function getMcAvatarUrl(username, size = 64) {
+      return `https://mc-heads.net/avatar/${encodeURIComponent(username)}/${size}`;
+    }
+
+    function isValidPlayerQuery(query) {
+      // Tillader valgfrit førende '.' til Bedrock-konti (f.eks. ".Spiller123")
+      return /^\.?[a-zA-Z0-9_]{1,16}$/.test(query) && /[a-zA-Z0-9_]/.test(query);
+    }
+
     function hideAutocomplete() {
       suggestions = [];
       activeSuggestionIndex = -1;
@@ -572,7 +581,7 @@
         li.className = `autocomplete-item${idx === 0 ? ' active' : ''}`;
 
         const isOnline = (player.status || '').toLowerCase() === 'online';
-        const avatarUrl = `https://mc-heads.net/avatar/${encodeURIComponent(player.username)}/32`;
+        const avatarUrl = getMcAvatarUrl(player.username, 32);
         const serverLabel = player.currentServer || 'online';
         const rightHtml = isOnline
           ? `<span class="ac-live-server"><span class="ac-live-dot"></span>${escapeHtml(serverLabel)}</span>`
@@ -587,6 +596,11 @@
             ${rightHtml}
           </div>
         `;
+
+        const img = li.querySelector('.ac-avatar');
+        img.addEventListener('error', () => {
+          img.src = 'https://mc-heads.net/avatar/MHF_Steve/32';
+        }, { once: true });
 
         li.addEventListener('mouseenter', () => {
           activeSuggestionIndex = idx;
@@ -607,7 +621,7 @@
     async function fetchAutocomplete(query) {
       const trimmed = query.trim();
 
-      if (!/[a-zA-Z]/.test(trimmed) || !/^[a-zA-Z0-9_]{2,16}$/.test(trimmed)) {
+      if (!isValidPlayerQuery(trimmed) || trimmed.replace(/^\./, '').length < 1) {
         hideAutocomplete();
         return;
       }
@@ -837,7 +851,6 @@
 
       const normalized = rawList.map(normalizePlayer).filter(Boolean);
 
-      // Deduplikér på UUID (hvis findes) eller lowercase username, så samme konto ikke vises flere gange
       const uniqueMap = new Map();
       for (const player of normalized) {
         const dedupeKey = player.uuid
@@ -934,7 +947,6 @@
     }
 
     function renderPlayers(players, discordProfile) {
-      // Ryd altid liste og banner før ny rendering for at undgå dubletter
       resetResults();
       renderDiscordBanner(discordProfile);
 
@@ -972,7 +984,7 @@
         li.className = `user-card${player.banned ? ' is-banned' : ''}`;
 
         const isOnline = player.status === 'online';
-        const avatarUrl = `https://mc-heads.net/avatar/${encodeURIComponent(player.username)}/64`;
+        const avatarUrl = getMcAvatarUrl(player.username, 64);
 
         const statusBadge = isOnline
           ? `<span class="badge badge-online">Online</span>`
@@ -998,7 +1010,7 @@
         li.innerHTML = `
           <div class="user-info">
             <div class="avatar-wrap">
-              <img src="${avatarUrl}" alt="${escapeHtml(player.username)}" loading="lazy" />
+              <img class="player-avatar" src="${avatarUrl}" alt="${escapeHtml(player.username)}" loading="lazy" />
               <span class="status-dot ${isOnline ? 'online' : ''}"></span>
             </div>
             <div class="user-details">
@@ -1012,6 +1024,11 @@
             </div>
           </div>
         `;
+
+        const avatarImg = li.querySelector('.player-avatar');
+        avatarImg.addEventListener('error', () => {
+          avatarImg.src = 'https://mc-heads.net/avatar/MHF_Steve/64';
+        }, { once: true });
 
         fragment.appendChild(li);
       });
@@ -1034,7 +1051,7 @@
       }
 
       const isDiscordId = /^\d{17,20}$/.test(query);
-      const isValidUsername = /^[a-zA-Z0-9_]{2,16}$/.test(query);
+      const isValidUsername = isValidPlayerQuery(query);
 
       if (!isDiscordId && !isValidUsername) {
         if (searchController) searchController.abort();
@@ -1042,7 +1059,7 @@
         resetResults();
         spinner.style.display = 'none';
         statusText.className = 'status';
-        statusText.textContent = 'Indtast et gyldigt username (2–16 tegn) eller Discord ID (17–20 cifre).';
+        statusText.textContent = 'Indtast et gyldigt username (evt. med . foran) eller Discord ID (17–20 cifre).';
         return;
       }
 
@@ -1097,84 +1114,52 @@
       }
     }
 
-    function flashButtonText(btn, copiedText, originalText) {
-      btn.textContent = copiedText;
-      setTimeout(() => {
-        btn.textContent = originalText;
-      }, 1500);
-    }
-
-    function copyLines(lines, btn, originalText) {
-      if (!lines || lines.length === 0) return;
-      navigator.clipboard.writeText(lines.join('\n'));
-      flashButtonText(btn, 'Kopieret!', originalText);
+    function copyWithFeedback(btn, text, originalLabel) {
+      if (!text) return;
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Kopieret!';
+        setTimeout(() => {
+          btn.textContent = originalLabel;
+        }, 1400);
+      });
     }
 
     input.addEventListener('input', () => {
+      const val = input.value;
       clearTimeout(debounceTimer);
       clearTimeout(autocompleteTimer);
-      const val = input.value.trim();
-
-      if (/^\d{17,20}$/.test(val)) {
-        hideAutocomplete();
-        performSearch(val);
-        return;
-      }
-
-      if (/[a-zA-Z]/.test(val) && val.length >= 2) {
-        autocompleteTimer = setTimeout(() => {
-          fetchAutocomplete(val);
-        }, 180);
-      } else {
-        hideAutocomplete();
-      }
 
       debounceTimer = setTimeout(() => {
         performSearch(val);
-      }, 500);
+      }, 300);
+
+      autocompleteTimer = setTimeout(() => {
+        fetchAutocomplete(val);
+      }, 150);
     });
 
     input.addEventListener('keydown', (e) => {
-      const dropdownVisible = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
+      const isDropdownOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
 
-      if (dropdownVisible) {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
-          updateActiveSuggestion();
-          return;
-        }
-
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
-          updateActiveSuggestion();
-          return;
-        }
-
-        if (e.key === 'Tab') {
+      if (e.key === 'Tab') {
+        if (isDropdownOpen) {
           e.preventDefault();
           const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
           selectSuggestion(chosen);
-          return;
         }
-
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          hideAutocomplete();
-          return;
-        }
-      }
-
-      if (e.key === 'Enter') {
-        clearTimeout(debounceTimer);
-        clearTimeout(autocompleteTimer);
-        if (dropdownVisible && activeSuggestionIndex >= 0 && suggestions[activeSuggestionIndex]) {
-          e.preventDefault();
-          selectSuggestion(suggestions[activeSuggestionIndex]);
-          return;
-        }
+      } else if (e.key === 'ArrowDown' && isDropdownOpen) {
+        e.preventDefault();
+        activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
+        updateActiveSuggestion();
+      } else if (e.key === 'ArrowUp' && isDropdownOpen) {
+        e.preventDefault();
+        activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
+        updateActiveSuggestion();
+      } else if (e.key === 'Escape') {
         hideAutocomplete();
+      } else if (e.key === 'Enter') {
+        hideAutocomplete();
+        clearTimeout(debounceTimer);
         lastFetchedQuery = '';
         performSearch(input.value);
       }
@@ -1187,25 +1172,23 @@
     });
 
     copyDiscordBtn.addEventListener('click', () => {
-      if (!currentDiscordId) return;
-      navigator.clipboard.writeText(currentDiscordId);
-      flashButtonText(copyDiscordBtn, 'Kopieret!', 'Kopiér ID');
+      copyWithFeedback(copyDiscordBtn, currentDiscordId, 'Kopiér ID');
     });
 
     copyAllNamesBtn.addEventListener('click', () => {
-      copyLines(currentUsernames, copyAllNamesBtn, 'Kopiér alle navne');
+      copyWithFeedback(copyAllNamesBtn, currentUsernames.join('\n'), 'Kopiér alle navne');
     });
 
     copyAllUuidsBtn.addEventListener('click', () => {
-      copyLines(currentUuids, copyAllUuidsBtn, 'Kopiér alle UUIDs');
+      copyWithFeedback(copyAllUuidsBtn, currentUuids.join('\n'), 'Kopiér alle UUIDs');
     });
 
     copyUnbannedNamesBtn.addEventListener('click', () => {
-      copyLines(currentUnbannedUsernames, copyUnbannedNamesBtn, 'Kopiér unbannede navne');
+      copyWithFeedback(copyUnbannedNamesBtn, currentUnbannedUsernames.join('\n'), 'Kopiér unbannede navne');
     });
 
     copyUnbannedUuidsBtn.addEventListener('click', () => {
-      copyLines(currentUnbannedUuids, copyUnbannedUuidsBtn, 'Kopiér unbannede UUIDs');
+      copyWithFeedback(copyUnbannedUuidsBtn, currentUnbannedUuids.join('\n'), 'Kopiér unbannede UUIDs');
     });
   </script>
 </body>
