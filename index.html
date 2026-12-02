@@ -207,15 +207,22 @@
       color: var(--banned);
     }
 
+    /* Udvidet Discord-kort */
     .discord-banner {
       display: none;
       margin-top: 16px;
-      padding: 10px 14px;
-      border-radius: 10px;
+      padding: 14px 16px;
+      border-radius: 12px;
       background: rgba(0, 240, 255, 0.07);
       border: 1px solid rgba(0, 240, 255, 0.22);
       font-size: 0.9rem;
       color: var(--text-muted);
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .discord-top-row {
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
@@ -225,13 +232,13 @@
     .discord-identity {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       flex-wrap: wrap;
     }
 
     .discord-avatar {
-      width: 28px;
-      height: 28px;
+      width: 38px;
+      height: 38px;
       border-radius: 50%;
       object-fit: cover;
       background: #1e293b;
@@ -239,15 +246,55 @@
       flex-shrink: 0;
     }
 
+    .discord-name-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
     .discord-label {
       color: var(--text-main);
       font-weight: 600;
+      font-size: 0.96rem;
+    }
+
+    .discord-handle {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-family: monospace;
     }
 
     .discord-label code {
       color: var(--accent);
       font-family: monospace;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+
+    .discord-meta-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 0.82rem;
+    }
+
+    .discord-meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .discord-meta-label {
+      color: var(--text-muted);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .discord-meta-value {
+      color: var(--text-main);
       font-weight: 500;
     }
 
@@ -469,11 +516,17 @@
     <div class="status" id="statusText">Afventer username eller Discord ID...</div>
 
     <div class="discord-banner" id="discordBanner">
-      <div class="discord-identity">
-        <img id="discordAvatarImg" class="discord-avatar" alt="Discord avatar" />
-        <span id="discordIdentityText" class="discord-label"></span>
+      <div class="discord-top-row">
+        <div class="discord-identity">
+          <img id="discordAvatarImg" class="discord-avatar" alt="Discord avatar" />
+          <div class="discord-name-group">
+            <span id="discordIdentityText" class="discord-label"></span>
+            <span id="discordHandleText" class="discord-handle" style="display: none;"></span>
+          </div>
+        </div>
+        <button class="copy-btn" id="copyDiscordBtn">Kopiér ID</button>
       </div>
-      <button class="copy-btn" id="copyDiscordBtn">Kopiér ID</button>
+      <div class="discord-meta-grid" id="discordMetaGrid"></div>
     </div>
 
     <div class="results-header" id="resultsHeader">
@@ -498,6 +551,8 @@
     const discordBanner = document.getElementById('discordBanner');
     const discordAvatarImg = document.getElementById('discordAvatarImg');
     const discordIdentityText = document.getElementById('discordIdentityText');
+    const discordHandleText = document.getElementById('discordHandleText');
+    const discordMetaGrid = document.getElementById('discordMetaGrid');
     const copyDiscordBtn = document.getElementById('copyDiscordBtn');
     const resultsHeader = document.getElementById('resultsHeader');
     const countLabel = document.getElementById('countLabel');
@@ -676,6 +731,61 @@
       return `https://cdn.discordapp.com/avatars/${encodeURIComponent(discordId)}/${encodeURIComponent(val)}.${ext}?size=64`;
     }
 
+    /**
+     * Beregner oprettelsestidspunktet for en Discord konto ud fra dens Snowflake ID.
+     * Discord Epoch = 1420070400000 ms (1. jan 2015 00:00:00 UTC)
+     */
+    function getDiscordCreatedTimestampMs(discordId) {
+      try {
+        if (!discordId || !/^\d{17,20}$/.test(String(discordId).trim())) return null;
+        const snowflake = BigInt(String(discordId).trim());
+        const discordEpoch = 1420070400000n;
+        return Number((snowflake >> 22n) + discordEpoch);
+      } catch {
+        return null;
+      }
+    }
+
+    function formatRelativeDanish(timestampMs) {
+      if (!timestampMs || isNaN(timestampMs)) return 'Ukendt';
+
+      const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+      if (diffSec < 60) return 'under 1 minut siden';
+
+      const units = [
+        { label: ['år', 'år'], seconds: 31536000 },
+        { label: ['måned', 'måneder'], seconds: 2592000 },
+        { label: ['dag', 'dage'], seconds: 86400 },
+        { label: ['time', 'timer'], seconds: 3600 },
+        { label: ['minut', 'minutter'], seconds: 60 }
+      ];
+
+      let remaining = diffSec;
+      const parts = [];
+
+      for (const unit of units) {
+        const count = Math.floor(remaining / unit.seconds);
+        if (count > 0) {
+          parts.push(`${count} ${count === 1 ? unit.label[0] : unit.label[1]}`);
+          remaining %= unit.seconds;
+        }
+        if (parts.length === 2) break;
+      }
+
+      return `${parts.join(' og ')} siden`;
+    }
+
+    function formatExactDanishDate(timestampMs) {
+      if (!timestampMs || isNaN(timestampMs)) return 'Ukendt';
+      return new Date(timestampMs).toLocaleString('da-DK', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    }
+
     function extractDiscordIdFromSuperAwesome(data) {
       let foundId = null;
 
@@ -702,10 +812,13 @@
     }
 
     async function fetchDiscordProfile(discordId, signal) {
+      const createdAtMs = getDiscordCreatedTimestampMs(discordId);
       const fallback = {
         id: discordId,
+        displayName: null,
         username: null,
-        avatarUrl: getDefaultDiscordAvatar(discordId)
+        avatarUrl: getDefaultDiscordAvatar(discordId),
+        createdAtMs
       };
 
       try {
@@ -715,21 +828,20 @@
         );
         if (res.ok) {
           const d = await res.json();
-          const username =
-            d.global_name ||
-            d.username ||
-            d.tag ||
-            null;
+          const displayName = d.global_name || d.username || d.tag || null;
+          const handle = d.username || null;
           const avatarHash = d.avatar?.id || d.avatar || null;
           const avatarUrl =
             d.avatar?.link ||
             (avatarHash ? buildDiscordAvatarUrl(discordId, avatarHash) : getDefaultDiscordAvatar(discordId));
 
-          if (username || avatarHash) {
+          if (displayName || handle || avatarHash) {
             return {
               id: discordId,
-              username,
-              avatarUrl
+              displayName,
+              username: handle,
+              avatarUrl,
+              createdAtMs
             };
           }
         }
@@ -745,7 +857,8 @@
         if (res.ok) {
           const d = await res.json();
           const u = d.data || d;
-          const username = u.global_name || u.username || null;
+          const displayName = u.global_name || u.username || null;
+          const handle = u.username || null;
           const avatarUrl =
             u.avatarURL ||
             u.avatar_url ||
@@ -753,8 +866,10 @@
 
           return {
             id: discordId,
-            username,
-            avatarUrl
+            displayName,
+            username: handle,
+            avatarUrl,
+            createdAtMs
           };
         }
       } catch (err) {
@@ -779,35 +894,7 @@
       const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
       if (diffSec < 60) return 'Lige nu (under 1 minut siden)';
 
-      const units = [
-        { label: ['år', 'år'], seconds: 31536000 },
-        { label: ['måned', 'måneder'], seconds: 2592000 },
-        { label: ['dag', 'dage'], seconds: 86400 },
-        { label: ['time', 'timer'], seconds: 3600 },
-        { label: ['minut', 'minutter'], seconds: 60 }
-      ];
-
-      let remaining = diffSec;
-      const parts = [];
-
-      for (const unit of units) {
-        const count = Math.floor(remaining / unit.seconds);
-        if (count > 0) {
-          parts.push(`${count} ${count === 1 ? unit.label[0] : unit.label[1]}`);
-          remaining %= unit.seconds;
-        }
-        if (parts.length === 2) break;
-      }
-
-      const exactDate = new Date(timestampMs).toLocaleString('da-DK', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-
-      return `${parts.join(' og ')} siden (${exactDate})`;
+      return `${formatRelativeDanish(timestampMs)} (${formatExactDanishDate(timestampMs)})`;
     }
 
     function normalizePlayer(item) {
@@ -890,6 +977,9 @@
       discordBanner.style.display = 'none';
       discordAvatarImg.removeAttribute('src');
       discordIdentityText.innerHTML = '';
+      discordHandleText.style.display = 'none';
+      discordHandleText.textContent = '';
+      discordMetaGrid.innerHTML = '';
       userList.innerHTML = '';
       currentUsernames = [];
       currentUuids = [];
@@ -937,11 +1027,31 @@
         discordAvatarImg.src = getDefaultDiscordAvatar(discordProfile.id);
       };
 
-      const safeName = discordProfile.username
-        ? escapeHtml(discordProfile.username)
+      const safeName = discordProfile.displayName
+        ? escapeHtml(discordProfile.displayName)
         : 'Ukendt Discord-bruger';
 
       discordIdentityText.innerHTML = `${safeName} <code>(${escapeHtml(discordProfile.id)})</code>`;
+
+      if (discordProfile.username && discordProfile.username !== discordProfile.displayName) {
+        discordHandleText.textContent = `@${discordProfile.username}`;
+        discordHandleText.style.display = 'block';
+      } else {
+        discordHandleText.style.display = 'none';
+      }
+
+      const createdAtMs = discordProfile.createdAtMs ?? getDiscordCreatedTimestampMs(discordProfile.id);
+      const createdText = createdAtMs
+        ? `${formatRelativeDanish(createdAtMs)} (${formatExactDanishDate(createdAtMs)})`
+        : 'Ukendt';
+
+      discordMetaGrid.innerHTML = `
+        <div class="discord-meta-item">
+          <span class="discord-meta-label">Konto oprettet</span>
+          <span class="discord-meta-value">${escapeHtml(createdText)}</span>
+        </div>
+      `;
+
       discordBanner.style.display = 'flex';
     }
 
@@ -1086,6 +1196,7 @@
 
           if (!targetDiscordId) {
             statusText.textContent = `"${query}" har ikke tilknyttet sin Discord- eller Minecraft konto endnu.`;
+            spinner.style.display = 'none';
             return;
           }
         }
@@ -1100,9 +1211,10 @@
         if (currentToken !== searchToken) return;
         renderPlayers(players, discordProfile);
       } catch (err) {
-        if (err.name === 'AbortError' || currentToken !== searchToken) return;
+        if (err.name === 'AbortError') return;
+        if (currentToken !== searchToken) return;
         statusText.className = 'status error';
-        statusText.textContent = `Fejl: ${err.message || 'Kunne ikke hente data'}`;
+        statusText.textContent = err.message || 'Der opstod en fejl under opslaget.';
       } finally {
         if (currentToken === searchToken) {
           spinner.style.display = 'none';
@@ -1110,111 +1222,78 @@
       }
     }
 
-    async function copyTextWithFeedback(button, textToCopy, separator = ',') {
-      const formatted = Array.isArray(textToCopy)
-        ? textToCopy.join(separator)
-        : String(textToCopy || '');
-
-      if (!formatted) return;
-
-      const originalLabel = button.textContent;
-      try {
-        await navigator.clipboard.writeText(formatted);
+    function copyWithFeedback(button, textToCopy, defaultLabel) {
+      if (!textToCopy) return;
+      navigator.clipboard.writeText(textToCopy).then(() => {
         button.textContent = 'Kopieret!';
         setTimeout(() => {
-          button.textContent = originalLabel;
+          button.textContent = defaultLabel;
         }, 1400);
-      } catch {
-        const textarea = document.createElement('textarea');
-        textarea.value = formatted;
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
-        button.textContent = 'Kopieret!';
-        setTimeout(() => {
-          button.textContent = originalLabel;
-        }, 1400);
-      }
+      });
     }
 
     copyDiscordBtn.addEventListener('click', () => {
-      copyTextWithFeedback(copyDiscordBtn, currentDiscordId);
+      copyWithFeedback(copyDiscordBtn, currentDiscordId, 'Kopiér ID');
     });
 
     copyAllNamesBtn.addEventListener('click', () => {
-      copyTextWithFeedback(copyAllNamesBtn, currentUsernames, ',');
+      copyWithFeedback(copyAllNamesBtn, currentUsernames.join('\n'), 'Kopiér alle navne');
     });
 
     copyAllUuidsBtn.addEventListener('click', () => {
-      copyTextWithFeedback(copyAllUuidsBtn, currentUuids, ',');
+      copyWithFeedback(copyAllUuidsBtn, currentUuids.join('\n'), 'Kopiér alle UUIDs');
     });
 
     copyUnbannedNamesBtn.addEventListener('click', () => {
-      copyTextWithFeedback(copyUnbannedNamesBtn, currentUnbannedUsernames, ',');
+      copyWithFeedback(copyUnbannedNamesBtn, currentUnbannedUsernames.join('\n'), 'Kopiér unbannede navne');
     });
 
     copyUnbannedUuidsBtn.addEventListener('click', () => {
-      copyTextWithFeedback(copyUnbannedUuidsBtn, currentUnbannedUuids, ',');
+      copyWithFeedback(copyUnbannedUuidsBtn, currentUnbannedUuids.join('\n'), 'Kopiér unbannede UUIDs');
     });
 
     input.addEventListener('input', () => {
-      const val = input.value;
       clearTimeout(debounceTimer);
       clearTimeout(autocompleteTimer);
 
-      debounceTimer = setTimeout(() => {
-        performSearch(val);
-      }, 300);
-
-      autocompleteTimer = setTimeout(() => {
-        fetchAutocomplete(val);
-      }, 150);
+      const val = input.value;
+      autocompleteTimer = setTimeout(() => fetchAutocomplete(val), 140);
+      debounceTimer = setTimeout(() => performSearch(val), 350);
     });
 
     input.addEventListener('keydown', (e) => {
-      const isOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
+      const dropdownOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
 
-      if (e.key === 'Tab' && isOpen) {
+      if (e.key === 'Tab' && dropdownOpen) {
         e.preventDefault();
-        const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
+        const chosen = suggestions[Math.max(0, activeSuggestionIndex)];
         selectSuggestion(chosen);
         return;
       }
 
-      if (!isOpen) {
-        if (e.key === 'Enter') {
-          clearTimeout(debounceTimer);
-          lastFetchedQuery = '';
-          performSearch(input.value);
-        } else if (e.key === 'Escape') {
-          hideAutocomplete();
-        }
-        return;
-      }
-
-      if (e.key === 'ArrowDown') {
+      if (dropdownOpen && e.key === 'ArrowDown') {
         e.preventDefault();
         activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
         updateActiveSuggestion();
-      } else if (e.key === 'ArrowUp') {
+        return;
+      }
+
+      if (dropdownOpen && e.key === 'ArrowUp') {
         e.preventDefault();
         activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
         updateActiveSuggestion();
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
-        selectSuggestion(chosen);
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        clearTimeout(debounceTimer);
+        clearTimeout(autocompleteTimer);
+        hideAutocomplete();
+        lastFetchedQuery = '';
+        performSearch(input.value);
       } else if (e.key === 'Escape') {
-        e.preventDefault();
         hideAutocomplete();
       }
-    });
-
-    input.addEventListener('blur', () => {
-      setTimeout(hideAutocomplete, 120);
     });
 
     document.addEventListener('click', (e) => {
