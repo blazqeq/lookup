@@ -647,6 +647,7 @@
       if (autocompleteController) autocompleteController.abort();
 
       input.value = player.username;
+      setUrlHash(player.username);
       hideAutocomplete();
       lastFetchedQuery = '';
       performSearch(player.username);
@@ -1208,17 +1209,17 @@
       }
     }
 
-    function syncUrlHash(query) {
+    function setUrlHash(value) {
       if (isSyncingFromHash) return;
-      const clean = String(query || '').trim();
-      const nextHash = clean ? `#${encodeURIComponent(clean)}` : '';
+      const clean = String(value || '').trim();
+      const targetHash = clean ? `#${encodeURIComponent(clean)}` : '';
 
-      if (window.location.hash !== nextHash) {
-        window.history.replaceState(
-          null,
-          '',
-          window.location.pathname + window.location.search + nextHash
-        );
+      if (window.location.hash !== targetHash) {
+        if (targetHash) {
+          window.location.hash = targetHash;
+        } else {
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
       }
     }
 
@@ -1238,13 +1239,13 @@
         resetResults();
         statusText.classList.remove('error');
         statusText.textContent = 'Afventer username eller Discord ID...';
-        syncUrlHash('');
+        setUrlHash('');
         return;
       }
 
       if (isDiscordIdQuery(query)) {
         lastFetchedQuery = query;
-        syncUrlHash(query);
+        setUrlHash(query);
         spinner.style.display = 'block';
         statusText.classList.remove('error');
         statusText.textContent = `Søger efter Discord ID ${query}...`;
@@ -1288,7 +1289,7 @@
       }
 
       lastFetchedQuery = query;
-      syncUrlHash(query);
+      setUrlHash(query);
       spinner.style.display = 'block';
       statusText.classList.remove('error');
       statusText.textContent = `Slår "${query}" op...`;
@@ -1378,12 +1379,14 @@
 
       if (!val) {
         lastFetchedQuery = '';
+        setUrlHash('');
         hideAutocomplete();
         performSearch('');
         return;
       }
 
       if (isDiscordIdQuery(val)) {
+        setUrlHash(val);
         hideAutocomplete();
         if (val !== lastFetchedQuery) {
           debounceTimer = setTimeout(() => {
@@ -1394,6 +1397,7 @@
       }
 
       if (isValidPlayerQuery(val)) {
+        setUrlHash(val);
         autocompleteTimer = setTimeout(() => {
           fetchAutocomplete(val);
         }, 140);
