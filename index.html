@@ -573,7 +573,6 @@
     let currentUnbannedUuids = [];
     let currentDiscordId = '';
 
-    // Autocomplete state
     let suggestions = [];
     let activeSuggestionIndex = -1;
 
@@ -1124,64 +1123,58 @@
       resetResults();
       renderDiscordBanner(discordProfile);
 
-      const bannedCount = players.filter(p => p.banned).length;
-      const hasAnyBanned = bannedCount > 0;
-      const unbannedPlayers = players.filter(p => !p.banned);
-
-      currentUsernames = players.map(p => p.username);
-      currentUuids = players.map(p => p.uuid).filter(Boolean);
-      currentUnbannedUsernames = unbannedPlayers.map(p => p.username);
-      currentUnbannedUuids = unbannedPlayers.map(p => p.uuid).filter(Boolean);
-
-      if (players.length === 0) {
-        statusText.classList.add('error');
-        statusText.textContent = isUnlinked
-          ? 'Spilleren har aldrig været joined SuperAwesome.dk før.'
-          : 'Ingen Minecraft konti fundet på dette Discord ID.';
+      if (!players || players.length === 0) {
+        if (discordProfile && discordProfile.id) {
+          statusText.classList.remove('error');
+          statusText.textContent = 'Discord-konto fundet, men ingen tilknyttede Minecraft-brugere.';
+        }
         return;
       }
 
-      statusText.classList.remove('error');
-      statusText.textContent = isUnlinked
-        ? 'Spilleren er ikke linket til en Discord-konto – viser Minecraft-oplysninger.'
-        : 'Resultater indlæst.';
+      currentUsernames = players.map(p => p.username).filter(Boolean);
+      currentUuids = players.map(p => p.uuid).filter(Boolean);
 
-      countLabel.textContent = `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet${hasAnyBanned ? ` (${bannedCount} banned)` : ''}`;
+      const unbannedPlayers = players.filter(p => !p.banned);
+      currentUnbannedUsernames = unbannedPlayers.map(p => p.username).filter(Boolean);
+      currentUnbannedUuids = unbannedPlayers.map(p => p.uuid).filter(Boolean);
+
+      const hasAnyBanned = players.some(p => p.banned);
+      if (hasAnyBanned) {
+        copyUnbannedNamesBtn.style.display = currentUnbannedUsernames.length > 0 ? 'inline-block' : 'none';
+        copyUnbannedUuidsBtn.style.display = currentUnbannedUuids.length > 0 ? 'inline-block' : 'none';
+      }
+
+      countLabel.textContent = `${players.length} ${players.length === 1 ? 'bruger' : 'brugere'} fundet`;
       resultsHeader.style.display = 'flex';
 
-      if (hasAnyBanned && currentUnbannedUsernames.length > 0) {
-        copyUnbannedNamesBtn.style.display = 'inline-block';
-      }
-      if (hasAnyBanned && currentUnbannedUuids.length > 0) {
-        copyUnbannedUuidsBtn.style.display = 'inline-block';
-      }
-
       players.forEach(player => {
-        const li = document.createElement('li');
-        li.className = `user-card${player.banned ? ' is-banned' : ''}`;
-
-        const isOnline = player.status === 'online';
+        const isOnline = isPlayerActuallyOnline(player);
+        const isBanned = Boolean(player.banned);
         const avatarUrl = getMcAvatarUrl(player.username, 64);
+
+        const li = document.createElement('li');
+        li.className = `user-card${isBanned ? ' is-banned' : ''}`;
 
         const statusBadge = isOnline
           ? `<span class="badge badge-online">Online</span>`
           : `<span class="badge badge-offline">Offline</span>`;
 
-        const bannedBadge = player.banned
+        const bannedBadge = isBanned
           ? `<span class="badge badge-banned">Banned</span>`
           : '';
 
-        const serverOrLastSeen = isOnline
-          ? `Server: <strong>${escapeHtml(player.currentServer || 'Ukendt server')}</strong>`
-          : `Sidst set: <strong>${escapeHtml(formatLastSeenDanish(player.lastSeen))}</strong>`;
+        const serverLine = isOnline
+          ? `<div class="meta-text">Server: <strong>${escapeHtml(player.currentServer)}</strong></div>`
+          : `<div class="meta-text">Sidst set: <strong>${escapeHtml(formatLastSeenDanish(player.lastSeen))}</strong></div>`;
 
         const uuidHtml = player.uuid
           ? `
             <div class="uuid-row">
               <span>UUID: ${escapeHtml(player.uuid)}</span>
+              <button class="copy-btn copy-uuid-btn" data-uuid="${escapeHtml(player.uuid)}">Kopiér UUID</button>
             </div>
           `
-          : '';
+          : `<div class="uuid-row"><span>UUID: Ukendt</span></div>`;
 
         li.innerHTML = `
           <div class="user-info">
@@ -1195,95 +1188,301 @@
                 ${statusBadge}
                 ${bannedBadge}
               </div>
-              <div class="meta-text">${serverOrLastSeen}</div>
               ${uuidHtml}
+              ${serverLine}
             </div>
           </div>
+          <button class="copy-btn copy-name-btn" data-username="${escapeHtml(player.username)}">Kopiér navn</button>
         `;
 
-        const avatarImg = li.querySelector('.avatar-wrap img');
-        avatarImg.addEventListener('error', () => {
-          avatarImg.src = 'https://mc-heads.net/avatar/MHF_Steve/64';
+        const img = li.querySelector('.avatar-wrap img');
+        img.addEventListener('error', () => {
+          img.src = 'https://mc-heads.net/avatar/MHF_Steve/64';
         }, { once: true });
+
+        const copyNameBtn = li.querySelector('.copy-name-btn');
+        copyNameBtn.addEventListener('click', () => {
+          copyTextToClipboard(player.username, copyNameBtn, 'Kopiér navn');
+        });
+
+        const copyUuidBtn = li.querySelector('.copy-uuid-btn');
+        if (copyUuidBtn && player.uuid) {
+          copyUuidBtn.addEventListener('click', () => {
+            copyTextToClipboard(player.uuid, copyUuidBtn, 'Kopiér UUID');
+          });
+        }
 
         userList.appendChild(li);
       });
+
+      statusText.classList.remove('error');
+      if (isUnlinked) {
+        statusText.textContent = `Fandt brugeren "${players[0].username}" (ikke linket til en Discord-konto).`;
+      } else if (discordProfile && discordProfile.id) {
+        statusText.textContent = `Fandt ${players.length} ${players.length === 1 ? 'konto' : 'konti'} tilknyttet Discord ID ${discordProfile.id}.`;
+      } else {
+        statusText.textContent = `Fandt ${players.length} ${players.length === 1 ? 'konto' : 'konti'}.`;
+      }
+    }
+
+    function syncUrlPath(query) {
+      const clean = String(query || '').trim();
+      const parts = window.location.pathname.split('/').filter(Boolean);
+      const lookupIndex = parts.findIndex(p => p.toLowerCase() === 'lookup');
+      if (lookupIndex === -1) return;
+
+      const basePath = '/' + parts.slice(0, lookupIndex + 1).join('/');
+      const nextUrl = clean
+        ? `${basePath}/${encodeURIComponent(clean)}`
+        : `${basePath}/`;
+
+      if (window.location.pathname !== nextUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
     }
 
     async function performSearch(rawQuery) {
       const query = rawQuery.trim();
-
-      if (!query) {
-        if (searchController) searchController.abort();
-        lastFetchedQuery = '';
-        spinner.style.display = 'none';
-        resetResults();
-        statusText.classList.remove('error');
-        statusText.textContent = 'Afventer username eller Discord ID...';
-        return;
-      }
-
-      if (query === lastFetchedQuery && userList.children.length > 0) {
-        return;
-      }
-
-      if (!isDiscordIdQuery(query) && !isValidPlayerQuery(query)) {
-        if (searchController) searchController.abort();
-        resetResults();
-        statusText.classList.add('error');
-        statusText.textContent = 'Indtast et gyldigt username (evt. med .) eller et 17–20 cifret Discord ID.';
-        return;
-      }
+      const currentToken = ++searchToken;
 
       if (searchController) {
         searchController.abort();
       }
       searchController = new AbortController();
-      const token = ++searchToken;
       const { signal } = searchController;
 
-      spinner.style.display = 'block';
-      statusText.classList.remove('error');
-      statusText.textContent = `Søger efter "${query}"...`;
+      if (!query) {
+        lastFetchedQuery = '';
+        spinner.style.display = 'none';
+        resetResults();
+        statusText.classList.remove('error');
+        statusText.textContent = 'Afventer username eller Discord ID...';
+        syncUrlPath('');
+        return;
+      }
 
-      try {
-        if (isDiscordIdQuery(query)) {
-          const [players, discordProfile] = await Promise.all([
-            fetchPlayersByDiscordId(query, signal),
-            fetchDiscordProfile(query, signal)
+      if (isDiscordIdQuery(query)) {
+        lastFetchedQuery = query;
+        syncUrlPath(query);
+        spinner.style.display = 'block';
+        statusText.classList.remove('error');
+        statusText.textContent = `Søger efter Discord ID ${query}...`;
+
+        try {
+          const [discordProfile, playersResult] = await Promise.all([
+            fetchDiscordProfile(query, signal),
+            fetchPlayersByDiscordId(query, signal).catch(err => ({ error: err }))
           ]);
-          if (token !== searchToken) return;
-          lastFetchedQuery = query;
-          renderPlayers(players, discordProfile, { isUnlinked: false });
-        } else {
-          const { discordId, players } = await lookupPlayerByUsername(query, signal);
-          if (token !== searchToken) return;
 
-          if (discordId) {
-            const [linkedPlayers, discordProfile] = await Promise.all([
-              fetchPlayersByDiscordId(discordId, signal).catch(() => players),
-              fetchDiscordProfile(discordId, signal)
-            ]);
-            if (token !== searchToken) return;
-            lastFetchedQuery = query;
-            const finalPlayers = linkedPlayers.length > 0 ? linkedPlayers : players;
-            renderPlayers(finalPlayers, discordProfile, { isUnlinked: false });
-          } else {
-            lastFetchedQuery = query;
-            renderPlayers(players, null, { isUnlinked: true });
+          if (currentToken !== searchToken) return;
+
+          if (playersResult && playersResult.error) {
+            renderPlayers([], discordProfile);
+            statusText.classList.add('error');
+            statusText.textContent = playersResult.error.message || 'Ingen bruger fundet på dette Discord ID.';
+            return;
+          }
+
+          renderPlayers(playersResult, discordProfile);
+        } catch (err) {
+          if (err.name === 'AbortError' || currentToken !== searchToken) return;
+          resetResults();
+          statusText.classList.add('error');
+          statusText.textContent = err.message || 'Der opstod en fejl under søgningen.';
+        } finally {
+          if (currentToken === searchToken) {
+            spinner.style.display = 'none';
           }
         }
-      } catch (err) {
-        if (err.name === 'AbortError' || token !== searchToken) return;
+        return;
+      }
+
+      if (!isValidPlayerQuery(query)) {
+        lastFetchedQuery = '';
+        spinner.style.display = 'none';
         resetResults();
         statusText.classList.add('error');
-        statusText.textContent = err.message || 'Der opstod en fejl under søgningen.';
+        statusText.textContent = 'Ugyldigt format. Brug et gyldigt username (evt. med .) eller et 17–20 cifret Discord ID.';
+        return;
+      }
+
+      lastFetchedQuery = query;
+      syncUrlPath(query);
+      spinner.style.display = 'block';
+      statusText.classList.remove('error');
+      statusText.textContent = `Slår "${query}" op...`;
+
+      try {
+        const primary = await lookupPlayerByUsername(query, signal);
+        if (currentToken !== searchToken) return;
+
+        if (primary.discordId) {
+          const [discordProfile, linkedPlayers] = await Promise.all([
+            fetchDiscordProfile(primary.discordId, signal),
+            fetchPlayersByDiscordId(primary.discordId, signal).catch(() => primary.players)
+          ]);
+
+          if (currentToken !== searchToken) return;
+
+          const combinedPlayers = extractPlayers([...primary.players, ...(linkedPlayers || [])]);
+          renderPlayers(
+            combinedPlayers.length > 0 ? combinedPlayers : primary.players,
+            discordProfile
+          );
+        } else {
+          renderPlayers(primary.players, null, { isUnlinked: true });
+        }
+      } catch (err) {
+        if (err.name === 'AbortError' || currentToken !== searchToken) return;
+        resetResults();
+        statusText.classList.add('error');
+        statusText.textContent = err.message || 'Kunne ikke hente data.';
       } finally {
-        if (token === searchToken) {
+        if (currentToken === searchToken) {
           spinner.style.display = 'none';
         }
       }
     }
+
+    function getInitialQueryFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      const queryParam = params.get('q') || params.get('id') || params.get('user');
+      if (queryParam && queryParam.trim()) {
+        return decodeURIComponent(queryParam.trim());
+      }
+
+      if (window.location.hash && window.location.hash.length > 1) {
+        const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
+        if (rawHash) {
+          return decodeURIComponent(rawHash);
+        }
+      }
+
+      const parts = window.location.pathname.split('/').filter(Boolean);
+      const lookupIndex = parts.findIndex(p => p.toLowerCase() === 'lookup');
+      if (lookupIndex !== -1 && parts[lookupIndex + 1]) {
+        const candidate = decodeURIComponent(parts[lookupIndex + 1]).trim();
+        if (candidate && candidate.toLowerCase() !== 'index.html') {
+          return candidate;
+        }
+      }
+
+      const savedPathQuery = sessionStorage.getItem('lookup_initial_query');
+      if (savedPathQuery) {
+        sessionStorage.removeItem('lookup_initial_query');
+        return savedPathQuery;
+      }
+
+      return '';
+    }
+
+    function runInitialUrlLookup() {
+      const initialQuery = getInitialQueryFromUrl();
+      if (!initialQuery) return;
+
+      input.value = initialQuery;
+      hideAutocomplete();
+      lastFetchedQuery = '';
+      performSearch(initialQuery);
+    }
+
+    input.addEventListener('input', () => {
+      const val = input.value.trim();
+
+      clearTimeout(debounceTimer);
+      clearTimeout(autocompleteTimer);
+
+      if (!val) {
+        lastFetchedQuery = '';
+        hideAutocomplete();
+        performSearch('');
+        return;
+      }
+
+      if (isDiscordIdQuery(val)) {
+        hideAutocomplete();
+        if (val !== lastFetchedQuery) {
+          debounceTimer = setTimeout(() => {
+            performSearch(val);
+          }, 250);
+        }
+        return;
+      }
+
+      if (isValidPlayerQuery(val)) {
+        autocompleteTimer = setTimeout(() => {
+          fetchAutocomplete(val);
+        }, 140);
+
+        if (val !== lastFetchedQuery) {
+          debounceTimer = setTimeout(() => {
+            performSearch(val);
+          }, 350);
+        }
+      } else {
+        hideAutocomplete();
+        statusText.classList.add('error');
+        statusText.textContent = 'Ugyldigt format. Brug et gyldigt username (evt. med .) eller et 17–20 cifret Discord ID.';
+      }
+    });
+
+    input.addEventListener('keydown', (e) => {
+      const isDropdownOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
+
+      if (e.key === 'Tab') {
+        if (isDropdownOpen) {
+          e.preventDefault();
+          const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
+          selectSuggestion(chosen);
+        }
+        return;
+      }
+
+      if (isDropdownOpen) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
+          updateActiveSuggestion();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
+          updateActiveSuggestion();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideAutocomplete();
+          return;
+        }
+      }
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(debounceTimer);
+        clearTimeout(autocompleteTimer);
+
+        if (isDropdownOpen && activeSuggestionIndex >= 0 && suggestions[activeSuggestionIndex]) {
+          selectSuggestion(suggestions[activeSuggestionIndex]);
+          return;
+        }
+
+        hideAutocomplete();
+        lastFetchedQuery = '';
+        performSearch(input.value);
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#searchWrapper')) {
+        hideAutocomplete();
+      }
+    });
+
+    copyDiscordBtn.addEventListener('click', () => {
+      copyTextToClipboard(currentDiscordId, copyDiscordBtn, 'Kopiér ID');
+    });
 
     copyAllNamesBtn.addEventListener('click', () => {
       copyTextToClipboard(formatCommaList(currentUsernames), copyAllNamesBtn, 'Kopiér alle navne');
@@ -1294,83 +1493,15 @@
     });
 
     copyUnbannedNamesBtn.addEventListener('click', () => {
-      copyTextToClipboard(
-        formatCommaList(currentUnbannedUsernames),
-        copyUnbannedNamesBtn,
-        'Kopiér unbannede navne'
-      );
+      copyTextToClipboard(formatCommaList(currentUnbannedUsernames), copyUnbannedNamesBtn, 'Kopiér unbannede navne');
     });
 
     copyUnbannedUuidsBtn.addEventListener('click', () => {
-      copyTextToClipboard(
-        formatCommaList(currentUnbannedUuids),
-        copyUnbannedUuidsBtn,
-        'Kopiér unbannede UUIDs'
-      );
+      copyTextToClipboard(formatCommaList(currentUnbannedUuids), copyUnbannedUuidsBtn, 'Kopiér unbannede UUIDs');
     });
 
-    copyDiscordBtn.addEventListener('click', () => {
-      copyTextToClipboard(currentDiscordId, copyDiscordBtn, 'Kopiér ID');
-    });
-
-    input.addEventListener('input', () => {
-      const val = input.value;
-      clearTimeout(debounceTimer);
-      clearTimeout(autocompleteTimer);
-
-      autocompleteTimer = setTimeout(() => {
-        fetchAutocomplete(val);
-      }, 140);
-
-      debounceTimer = setTimeout(() => {
-        performSearch(val);
-      }, 320);
-    });
-
-    input.addEventListener('keydown', (e) => {
-      const dropdownOpen = autocompleteDropdown.style.display === 'block' && suggestions.length > 0;
-
-      if (e.key === 'Tab' && dropdownOpen) {
-        e.preventDefault();
-        const chosen = suggestions[activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0];
-        selectSuggestion(chosen);
-        return;
-      }
-
-      if (e.key === 'ArrowDown' && dropdownOpen) {
-        e.preventDefault();
-        activeSuggestionIndex = (activeSuggestionIndex + 1) % suggestions.length;
-        updateActiveSuggestion();
-        return;
-      }
-
-      if (e.key === 'ArrowUp' && dropdownOpen) {
-        e.preventDefault();
-        activeSuggestionIndex = (activeSuggestionIndex - 1 + suggestions.length) % suggestions.length;
-        updateActiveSuggestion();
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        hideAutocomplete();
-        return;
-      }
-
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        clearTimeout(debounceTimer);
-        clearTimeout(autocompleteTimer);
-        hideAutocomplete();
-        lastFetchedQuery = '';
-        performSearch(input.value);
-      }
-    });
-
-    document.addEventListener('click', (e) => {
-      if (!document.getElementById('searchWrapper').contains(e.target)) {
-        hideAutocomplete();
-      }
-    });
+    window.addEventListener('DOMContentLoaded', runInitialUrlLookup);
+    window.addEventListener('popstate', runInitialUrlLookup);
   </script>
 </body>
 </html>
