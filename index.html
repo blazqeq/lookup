@@ -1168,12 +1168,7 @@
           : `<div class="meta-text">Sidst set: <strong>${escapeHtml(formatLastSeenDanish(player.lastSeen))}</strong></div>`;
 
         const uuidHtml = player.uuid
-          ? `
-            <div class="uuid-row">
-              <span>UUID: ${escapeHtml(player.uuid)}</span>
-              <button class="copy-btn copy-uuid-btn" data-uuid="${escapeHtml(player.uuid)}">Kopiér UUID</button>
-            </div>
-          `
+          ? `<div class="uuid-row"><span>UUID: ${escapeHtml(player.uuid)}</span></div>`
           : `<div class="uuid-row"><span>UUID: Ukendt</span></div>`;
 
         li.innerHTML = `
@@ -1192,25 +1187,12 @@
               ${serverLine}
             </div>
           </div>
-          <button class="copy-btn copy-name-btn" data-username="${escapeHtml(player.username)}">Kopiér navn</button>
         `;
 
         const img = li.querySelector('.avatar-wrap img');
         img.addEventListener('error', () => {
           img.src = 'https://mc-heads.net/avatar/MHF_Steve/64';
         }, { once: true });
-
-        const copyNameBtn = li.querySelector('.copy-name-btn');
-        copyNameBtn.addEventListener('click', () => {
-          copyTextToClipboard(player.username, copyNameBtn, 'Kopiér navn');
-        });
-
-        const copyUuidBtn = li.querySelector('.copy-uuid-btn');
-        if (copyUuidBtn && player.uuid) {
-          copyUuidBtn.addEventListener('click', () => {
-            copyTextToClipboard(player.uuid, copyUuidBtn, 'Kopiér UUID');
-          });
-        }
 
         userList.appendChild(li);
       });
