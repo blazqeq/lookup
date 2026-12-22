@@ -567,6 +567,7 @@
     let searchController = null;
     let searchToken = 0;
     let lastFetchedQuery = '';
+    let isSyncingFromHash = false;
     let currentUsernames = [];
     let currentUuids = [];
     let currentUnbannedUsernames = [];
@@ -1207,19 +1208,17 @@
       }
     }
 
-    function syncUrlPath(query) {
+    function syncUrlHash(query) {
+      if (isSyncingFromHash) return;
       const clean = String(query || '').trim();
-      const parts = window.location.pathname.split('/').filter(Boolean);
-      const lookupIndex = parts.findIndex(p => p.toLowerCase() === 'lookup');
-      if (lookupIndex === -1) return;
+      const nextHash = clean ? `#${encodeURIComponent(clean)}` : '';
 
-      const basePath = '/' + parts.slice(0, lookupIndex + 1).join('/');
-      const nextUrl = clean
-        ? `${basePath}/${encodeURIComponent(clean)}`
-        : `${basePath}/`;
-
-      if (window.location.pathname !== nextUrl) {
-        window.history.replaceState(null, '', nextUrl);
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search + nextHash
+        );
       }
     }
 
@@ -1239,13 +1238,13 @@
         resetResults();
         statusText.classList.remove('error');
         statusText.textContent = 'Afventer username eller Discord ID...';
-        syncUrlPath('');
+        syncUrlHash('');
         return;
       }
 
       if (isDiscordIdQuery(query)) {
         lastFetchedQuery = query;
-        syncUrlPath(query);
+        syncUrlHash(query);
         spinner.style.display = 'block';
         statusText.classList.remove('error');
         statusText.textContent = `Søger efter Discord ID ${query}...`;
@@ -1289,7 +1288,7 @@
       }
 
       lastFetchedQuery = query;
-      syncUrlPath(query);
+      syncUrlHash(query);
       spinner.style.display = 'block';
       statusText.classList.remove('error');
       statusText.textContent = `Slår "${query}" op...`;
@@ -1327,17 +1326,17 @@
     }
 
     function getInitialQueryFromUrl() {
-      const params = new URLSearchParams(window.location.search);
-      const queryParam = params.get('q') || params.get('id') || params.get('user');
-      if (queryParam && queryParam.trim()) {
-        return decodeURIComponent(queryParam.trim());
-      }
-
       if (window.location.hash && window.location.hash.length > 1) {
         const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
         if (rawHash) {
           return decodeURIComponent(rawHash);
         }
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const queryParam = params.get('q') || params.get('id') || params.get('user');
+      if (queryParam && queryParam.trim()) {
+        return decodeURIComponent(queryParam.trim());
       }
 
       const parts = window.location.pathname.split('/').filter(Boolean);
@@ -1362,10 +1361,13 @@
       const initialQuery = getInitialQueryFromUrl();
       if (!initialQuery) return;
 
+      isSyncingFromHash = true;
       input.value = initialQuery;
       hideAutocomplete();
       lastFetchedQuery = '';
-      performSearch(initialQuery);
+      performSearch(initialQuery).finally(() => {
+        isSyncingFromHash = false;
+      });
     }
 
     input.addEventListener('input', () => {
@@ -1483,6 +1485,7 @@
     });
 
     window.addEventListener('DOMContentLoaded', runInitialUrlLookup);
+    window.addEventListener('hashchange', runInitialUrlLookup);
     window.addEventListener('popstate', runInitialUrlLookup);
   </script>
 </body>
